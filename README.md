@@ -11,6 +11,8 @@ CineGraph é um recomendador demonstrativo de filmes desenvolvido em Python. A a
 | 231012156 | Bryan |
 | 222014910 | Pablo |
 
+## [Link do Vídeo ](https://www.youtube.com/watch?v=LSGP3lhCjtA)
+
 ## Sobre o projeto
 
 Cada filme é um **nó**. Dois filmes são ligados por uma **aresta** quando são parecidos, e o peso da aresta é a similaridade entre os seus gêneros. Quando o usuário escolhe um ou mais favoritos, o programa percorre o grafo a partir deles para encontrar os filmes mais próximos.
