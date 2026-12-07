@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import tkinter as tk
+from collections import deque
 from dataclasses import dataclass
 from tkinter import ttk
-from typing import Dict, Iterable, List, Sequence, Tuple
+from typing import Dict, Iterable, List, Sequence, Set, Tuple
 
 
 @dataclass(frozen=True)
@@ -43,49 +44,137 @@ MOVIES: Tuple[Movie, ...] = (
 )
 
 
-def genre_similarity(first: Movie, second: Movie) -> float:
-    """Calcula a similaridade de Jaccard entre os gêneros de dois filmes."""
-    first_genres = set(first.genres)
-    second_genres = set(second.genres)
+MOVIE = "filme"
+GENRE = "gênero"
+Node = Tuple[str, str]  # (tipo do nó, nome) — ex.: ("filme", "Matrix")
+
+
+class BipartiteGraph:
+    """Grafo bipartido não direcionado representado por lista de adjacência.
+
+    As duas partições são os filmes e os gêneros. Só existem arestas
+    filme–gênero, nunca filme–filme ou gênero–gênero.
+    """
+
+    def __init__(self) -> None:
+        self.adjacency: Dict[Node, Set[Node]] = {}
+
+    def add_node(self, node: Node) -> None:
+        self.adjacency.setdefault(node, set())
+
+    def add_edge(self, first: Node, second: Node) -> None:
+        if first[0] == second[0]:
+            raise ValueError("Arestas só podem ligar partições diferentes.")
+        self.add_node(first)
+        self.add_node(second)
+        self.adjacency[first].add(second)
+        self.adjacency[second].add(first)
+
+    def neighbors(self, node: Node) -> Set[Node]:
+        return self.adjacency.get(node, set())
+
+    def has_node(self, node: Node) -> bool:
+        return node in self.adjacency
+
+    def degree(self, node: Node) -> int:
+        return len(self.neighbors(node))
+
+    def nodes_of(self, kind: str) -> List[Node]:
+        return [node for node in self.adjacency if node[0] == kind]
+
+    def bfs_distances(self, sources: Iterable[Node], max_depth: int) -> Dict[Node, int]:
+        """Busca em largura a partir de várias origens, até ``max_depth`` saltos."""
+        distances: Dict[Node, int] = {}
+        queue: deque = deque()
+        for source in sources:
+            if self.has_node(source) and source not in distances:
+                distances[source] = 0
+                queue.append(source)
+
+        while queue:
+            current = queue.popleft()
+            if distances[current] == max_depth:
+                continue
+            for neighbor in self.neighbors(current):
+                if neighbor not in distances:
+                    distances[neighbor] = distances[current] + 1
+                    queue.append(neighbor)
+        return distances
+
+
+def build_genre_graph(movies: Sequence[Movie]) -> BipartiteGraph:
+    """Monta o grafo bipartido filme–gênero a partir da coleção de filmes."""
+    graph = BipartiteGraph()
+    for movie in movies:
+        movie_node = (MOVIE, movie.title)
+        graph.add_node(movie_node)
+        for genre in movie.genres:
+            graph.add_edge(movie_node, (GENRE, genre))
+    return graph
+
+
+def genre_similarity(graph: BipartiteGraph, first: str, second: str) -> float:
+    """Similaridade de Jaccard entre as vizinhanças (gêneros) de dois filmes."""
+    first_genres = graph.neighbors((MOVIE, first))
+    second_genres = graph.neighbors((MOVIE, second))
     union = first_genres | second_genres
     if not union:
         return 0.0
     return len(first_genres & second_genres) / len(union)
 
 
+def shared_genres(graph: BipartiteGraph, first: str, second: str) -> Tuple[str, ...]:
+    """Gêneros que ligam dois filmes por um caminho de dois saltos."""
+    common = graph.neighbors((MOVIE, first)) & graph.neighbors((MOVIE, second))
+    return tuple(sorted(name for _kind, name in common))
+
+
 def recommend_movies(
-    movies: Sequence[Movie],
+    graph: BipartiteGraph,
     favorite_titles: Iterable[str],
     limit: int = 5,
 ) -> List[Recommendation]:
-    """Recomenda filmes conectados aos favoritos no grafo de gêneros."""
+    """Recomenda filmes a dois saltos dos favoritos no grafo filme–gênero.
+
+    1. BFS a partir dos favoritos até profundidade 2
+       (favorito → gênero → outro filme);
+    2. cada filme alcançado na distância 2 é um candidato;
+    3. a afinidade é a média da similaridade de Jaccard com os favoritos.
+    """
     if limit < 1:
         raise ValueError("O limite de recomendações deve ser maior que zero.")
 
-    ordered_titles = list(dict.fromkeys(favorite_titles))
-    favorites_set = set(ordered_titles)
-    by_title = {movie.title: movie for movie in movies}
-    favorites = [by_title[title] for title in ordered_titles if title in by_title]
+    favorites = [
+        title
+        for title in dict.fromkeys(favorite_titles)
+        if graph.has_node((MOVIE, title))
+    ]
     if not favorites:
         return []
 
-    recommendations: List[Recommendation] = []
-    for candidate in movies:
-        if candidate.title in favorites_set:
-            continue
+    distances = graph.bfs_distances(((MOVIE, title) for title in favorites), 2)
+    candidates = [
+        node[1]
+        for node, distance in distances.items()
+        if node[0] == MOVIE and distance == 2
+    ]
 
+    recommendations: List[Recommendation] = []
+    for candidate in candidates:
         connections = []
         for favorite in favorites:
-            similarity = genre_similarity(favorite, candidate)
-            shared_genres = tuple(sorted(set(favorite.genres) & set(candidate.genres)))
+            similarity = genre_similarity(graph, favorite, candidate)
             if similarity > 0:
-                connections.append((favorite.title, shared_genres, similarity))
+                connections.append(
+                    (favorite, shared_genres(graph, favorite, candidate), similarity)
+                )
 
-        if connections:
-            score = sum(connection[2] for connection in connections) / len(favorites)
-            recommendations.append(
-                Recommendation(candidate, score, tuple(connections))
-            )
+        score = sum(connection[2] for connection in connections) / len(favorites)
+        movie = Movie(
+            candidate,
+            tuple(sorted(name for _kind, name in graph.neighbors((MOVIE, candidate)))),
+        )
+        recommendations.append(Recommendation(movie, score, tuple(connections)))
 
     recommendations.sort(key=lambda result: (-result.score, result.movie.title.casefold()))
     return recommendations[:limit]
@@ -107,6 +196,9 @@ class MovieRecommenderApp:
         self.root.geometry("1120x790")
         self.root.minsize(900, 650)
         self.root.configure(bg=self.BACKGROUND)
+        self.graph = build_genre_graph(MOVIES)
+        self.current_favorites: List[str] = []
+        self.current_recommendations: List[Recommendation] = []
         self._configure_styles()
         self._build_interface()
 
@@ -166,7 +258,6 @@ class MovieRecommenderApp:
             bg=self.BACKGROUND,
             font=("Segoe UI", 21, "bold"),
         ).pack(anchor="w")
-        
 
         self._build_favorites_panel(outer)
         self._build_results_panel(outer)
@@ -317,7 +408,6 @@ class MovieRecommenderApp:
             font=("Segoe UI", 11, "bold"),
         ).pack(side="left")
 
-
         self.graph_canvas = tk.Canvas(
             graph_panel,
             height=300,
@@ -357,7 +447,7 @@ class MovieRecommenderApp:
             return
 
         self.current_favorites = selected
-        self.current_recommendations = recommend_movies(MOVIES, selected, limit=5)
+        self.current_recommendations = recommend_movies(self.graph, selected, limit=5)
         for row_id in self.results.get_children():
             self.results.delete(row_id)
         for item in self.current_recommendations:
@@ -393,10 +483,7 @@ class MovieRecommenderApp:
         self._draw_graph()
 
     def _redraw_graph(self, _event: tk.Event) -> None:
-        if hasattr(self, "current_recommendations"):
-            self._draw_graph()
-        else:
-            self._draw_empty_graph()
+        self._draw_graph()
 
     def _draw_empty_graph(self) -> None:
         canvas = self.graph_canvas
@@ -413,8 +500,8 @@ class MovieRecommenderApp:
     def _draw_graph(self) -> None:
         canvas = self.graph_canvas
         canvas.delete("all")
-        favorites = getattr(self, "current_favorites", [])
-        recommendations = getattr(self, "current_recommendations", [])
+        favorites = self.current_favorites
+        recommendations = self.current_recommendations
         if not favorites or not recommendations:
             self._draw_empty_graph()
             return
@@ -454,22 +541,35 @@ class MovieRecommenderApp:
             y = top + index * row_gap
             recommendation_positions[item.movie.title] = (right_x, y)
 
+        edge_labels: List[Tuple[float, float, str]] = []
         for item in recommendations:
             rec_x, rec_y = recommendation_positions[item.movie.title]
             for favorite_title, _shared, similarity in item.reasons:
                 if favorite_title not in favorite_positions:
                     continue
                 fav_x, fav_y = favorite_positions[favorite_title]
+                start_x = fav_x + card_width
+                start_y = fav_y + node_height / 2
+                end_x = rec_x
+                end_y = rec_y + node_height / 2
                 canvas.create_line(
-                    fav_x + card_width,
-                    fav_y + node_height / 2,
-                    rec_x,
-                    rec_y + node_height / 2,
+                    start_x,
+                    start_y,
+                    end_x,
+                    end_y,
                     fill="#7770b5",
                     width=1 + similarity * 4,
-                    smooth=True,
-                    splinesteps=16,
                 )
+                edge_labels.append(
+                    (
+                        (start_x + end_x) / 2,
+                        (start_y + end_y) / 2,
+                        f"{similarity:.0%}",
+                    )
+                )
+
+        for x, y, text in edge_labels:
+            self._draw_edge_label(x, y, text)
 
         for title, (x, y) in favorite_positions.items():
             self._draw_node(x, y, card_width, node_height, title, self.GREEN)
@@ -481,6 +581,17 @@ class MovieRecommenderApp:
             canvas.configure(scrollregion=(0, 0, width, needed_height))
         else:
             canvas.configure(scrollregion=(0, 0, width, height))
+
+    def _draw_edge_label(self, x: float, y: float, text: str) -> None:
+        canvas = self.graph_canvas
+        label = canvas.create_text(
+            x, y, text=text, fill=self.TEXT, font=("Segoe UI", 7, "bold")
+        )
+        x1, y1, x2, y2 = canvas.bbox(label)
+        background = canvas.create_rectangle(
+            x1 - 3, y1 - 1, x2 + 3, y2 + 1, fill="#141923", outline="#7770b5"
+        )
+        canvas.tag_lower(background, label)
 
     def _draw_node(
         self,
