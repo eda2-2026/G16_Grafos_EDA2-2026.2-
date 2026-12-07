@@ -2,7 +2,7 @@
 
 **Projeto de Estrutura de Dados 2 (EDA 2)**
 
-CineGraph é um recomendador demonstrativo de filmes desenvolvido em Python. A aplicação utiliza um grafo bipartido filme–gênero para sugerir títulos com base nas escolhas do usuário.
+CineGraph é um recomendador demonstrativo de filmes desenvolvido em Python. A aplicação representa uma base de 300 filmes (clássicos e lançamentos recentes) como um **grafo** e usa **busca em largura (BFS)**, **busca em profundidade (DFS)** e **ordenação topológica** para sugerir títulos e montar maratonas.
 
 ## Integrantes
 
@@ -13,41 +13,77 @@ CineGraph é um recomendador demonstrativo de filmes desenvolvido em Python. A a
 
 ## Sobre o projeto
 
-Filmes e gêneros são os nós de um grafo bipartido: cada filme se liga por arestas aos seus gêneros, e não existem arestas filme–filme nem gênero–gênero. Dois filmes são "parecidos" quando estão ligados por caminhos de dois saltos (filme → gênero → filme). Quando o usuário seleciona um ou mais favoritos, o programa percorre o grafo e calcula o grau de afinidade entre esses filmes e os demais títulos da coleção.
+Cada filme é um **nó**. Dois filmes são ligados por uma **aresta** quando são parecidos, e o peso da aresta é a similaridade entre os seus gêneros. Quando o usuário escolhe um ou mais favoritos, o programa percorre o grafo a partir deles para encontrar os filmes mais próximos.
 
 A interface gráfica permite:
 
-- selecionar um ou mais filmes favoritos;
-- visualizar recomendações em uma tabela;
-- ver os gêneros em comum que justificam cada sugestão;
-- visualizar os favoritos e as recomendações em um grafo de similaridade, com a porcentagem de similaridade em cada aresta.
+- buscar filmes por nome (sem diferenciar maiúsculas nem acentos);
+- identificar quais filmes fazem parte de uma franquia (marcados com ◆) e filtrar só esses;
+- selecionar um ou mais filmes favoritos (a seleção é mantida durante a busca);
+- visualizar as recomendações em uma tabela, com o grupo do filme, a afinidade e a conexão que justifica a sugestão;
+- ver os favoritos e as recomendações em um grafo de similaridade;
+- ver a ordem para maratonar as franquias ligadas aos seus filmes.
 
-## Estrutura de dados
+## Grafos e algoritmos
 
-O grafo é implementado na classe `BipartiteGraph` (`main.py`) com **lista de adjacência**: um dicionário que associa cada nó ao conjunto dos seus vizinhos. Cada nó é uma tupla `(tipo, nome)`, por exemplo `("filme", "Matrix")` ou `("gênero", "Ação")`. A função `build_genre_graph` monta o grafo a partir da coleção de filmes.
+| Algoritmo | Grafo | Uso no app |
+|---|---|---|
+| **BFS** | grafo de filmes (não direcionado, ponderado) | recomendação por níveis: vizinhos diretos dos favoritos (distância 1) e vizinhos dos vizinhos (distância 2) |
+| **DFS** | grafo de filmes | componentes conexas, ou seja, os "grupos" de filmes parecidos |
+| **Ordenação topológica** | grafo de franquias (direcionado e acíclico) | ordem para assistir cada franquia |
 
-Operações disponíveis: inserção de nós e arestas (só entre partições diferentes), consulta de vizinhos, grau e busca em largura (BFS) com profundidade máxima.
+### Grafo de filmes
 
-## Algoritmo de recomendação
+Implementado na classe `MovieGraph` (`main.py`) com **lista de adjacência**: um dicionário que associa cada filme aos seus vizinhos e ao peso de cada aresta.
 
-1. **Busca em largura (BFS)** a partir de todos os favoritos ao mesmo tempo, até a profundidade 2. Na distância 1 estão os gêneros dos favoritos e na distância 2 estão os outros filmes que compartilham pelo menos um gênero com eles: esses são os candidatos.
-2. Para cada candidato, calcula-se a **similaridade de Jaccard** entre a vizinhança dele (seus gêneros) e a vizinhança de cada favorito:
+O peso é a **similaridade de Jaccard** entre os conjuntos de gêneros dos dois filmes:
 
 $$
-J(A,B) = \frac{|N(A) \cap N(B)|}{|N(A) \cup N(B)|}
+J(A,B) = \frac{|A \cap B|}{|A \cup B|}
 $$
 
-3. A afinidade do candidato é a média das similaridades com todos os favoritos.
-4. Os resultados são ordenados pela maior afinidade e, em caso de empate, pelo título.
+A função `build_movie_graph` liga dois filmes quando a similaridade é de pelo menos **60%** (`SIMILARITY_THRESHOLD`). Com esse limiar, o grafo tem 300 nós, cerca de 3.100 arestas (grau médio ≈ 21) e 10 componentes conexas. Um limiar menor deixaria o grafo quase completo; um maior deixaria muitos filmes isolados.
 
-Os gêneros em comum mostrados na tabela são os nós intermediários dos caminhos de dois saltos entre o favorito e o candidato. As recomendações são limitadas às cinco melhores.
+### Recomendação com BFS
+
+1. Uma **BFS** começa ao mesmo tempo em todos os favoritos (várias origens) e vai até a profundidade 2.
+2. Cada filme alcançado que não é favorito vira candidato. A BFS guarda a **distância** e o **pai** de cada filme, o que permite reconstruir o caminho (ex.: *O Senhor dos Anéis → O Retorno do Rei → Harry Potter e a Câmara Secreta*).
+3. A afinidade do candidato é a média da similaridade de Jaccard com todos os favoritos.
+4. A ordenação é por menor distância e depois por maior afinidade. Nos empates, os favoritos se alternam (rodízio) e, por último, vale a ordem alfabética.
+
+As recomendações são limitadas às cinco melhores. Complexidade da BFS: **O(V + E)**.
+
+### Grupos com DFS
+
+`connected_components` executa uma **DFS** (recursiva) a partir de cada filme ainda não visitado. Cada DFS encontra uma componente conexa, isto é, um grupo de filmes ligados entre si por caminhos de filmes parecidos. A tabela mostra o grupo de cada recomendação, e a barra de status informa quantos grupos existem e em quantos deles estão os favoritos. Complexidade: **O(V + E)**.
+
+### Ordem de maratona com ordenação topológica
+
+A constante `WATCH_ORDER` descreve 26 franquias como arestas "assistir antes" (ex.: *O Poderoso Chefão → Parte II → Parte III*). Juntas elas formam um **grafo direcionado acíclico (DAG)**, implementado na classe `DirectedGraph`.
+
+O método `topological_sort` usa **DFS com três cores**:
+- **branco**: ainda não visitado;
+- **cinza**: na pilha da recursão;
+- **preto**: terminado.
+
+A ordem final é a **pós-ordem invertida**. Encontrar um vizinho cinza significa que existe um ciclo, e nesse caso o método lança um erro. O Universo Marvel é um exemplo de DAG com ramificações (vários filmes levam a *Os Vingadores*), o que mostra que a ordem topológica nem sempre é única. Complexidade: **O(V + E)**.
+
+## Base de filmes
+
+A base (`MOVIES`, em `main.py`) tem 300 filmes:
+
+- os 18 filmes originais do projeto;
+- clássicos e filmes mais famosos, selecionados pelo número de artigos na Wikipédia;
+- lançamentos de dezembro de 2024 a dezembro de 2026.
+
+Os dados foram levantados no [Wikidata](https://www.wikidata.org/) e revisados manualmente (títulos em português do Brasil e no máximo 4 gêneros por filme). O programa não acessa a internet: a base fica gravada no código.
 
 ## Tecnologias utilizadas
 
 - Python 3
 - Tkinter para a interface gráfica
 - Dataclasses do Python para representar filmes e recomendações
-- Grafo bipartido com lista de adjacência, busca em largura (BFS) e similaridade de Jaccard
+- Grafos com lista de adjacência, BFS, DFS, ordenação topológica e similaridade de Jaccard
 
 ## Requisitos
 
@@ -83,9 +119,10 @@ py main.py
 ## Como usar
 
 1. Execute o programa.
-2. Selecione um ou mais títulos na lista de favoritos.
-3. Clique em **Encontrar recomendações**.
-4. Consulte a tabela com a afinidade, os gêneros em comum e o grafo gerado.
+2. Use o campo **Buscar filme…** ou marque **Só filmes com sequência** para encontrar títulos.
+3. Clique nos filmes para marcá-los como favoritos (clique de novo para desmarcar).
+4. Clique em **Encontrar recomendações**.
+5. Consulte a tabela de recomendações e as abas **Grafo de similaridade** e **Ordem de maratona**.
 
 ## Estrutura do projeto
 
