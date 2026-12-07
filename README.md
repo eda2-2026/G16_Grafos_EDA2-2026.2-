@@ -1,6 +1,6 @@
 # G16 - CineGraph
 
-**Projeto de Estrutura de Dados e Algoritmos 2 (EDA 2)**
+**Projeto de Estrutura de Dados 2 (EDA 2)**
 
 CineGraph é um recomendador demonstrativo de filmes desenvolvido em Python. A aplicação utiliza um grafo bipartido construído a partir da similaridade entre os gêneros dos filmes para sugerir títulos com base nas escolhas do usuário.
 
